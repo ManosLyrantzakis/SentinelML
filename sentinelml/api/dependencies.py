@@ -8,11 +8,16 @@ from fastapi import Header, HTTPException, Request
 
 from sentinelml.config import Settings
 from sentinelml.database import HistoryRepository
+from sentinelml.ml.registry import ModelRegistry
 from sentinelml.services.prediction import PredictionService
 
 
 def get_settings(request: Request) -> Settings:
     return request.app.state.settings
+
+
+def get_registry(request: Request) -> ModelRegistry:
+    return request.app.state.registry
 
 
 def get_repository(request: Request) -> HistoryRepository:

@@ -11,8 +11,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 @dataclass(frozen=True)
 class Settings:
-    model_path: Path = BASE_DIR / "models" / "random_forest_model.joblib"
-    metrics_path: Path = BASE_DIR / "reports" / "unsw_test_metrics.json"
+    # Every models/<name>_model.joblib (+ sidecar <name>_model.json) is served.
+    models_dir: Path = BASE_DIR / "models"
+    default_model: str = "random_forest"
+    # Test-set report per model: reports/metrics/<name>.json
+    metrics_dir: Path = BASE_DIR / "reports" / "metrics"
     dashboard_path: Path = BASE_DIR / "dashboard.html"
     sqlite_path: Path = BASE_DIR / "sentinelml_history.db"
     database_url: str | None = None
@@ -20,16 +23,12 @@ class Settings:
     db_pool_min_size: int = 1
     db_pool_max_size: int = 5
 
-    @property
-    def model_metadata_path(self) -> Path:
-        """Sidecar JSON next to the model file, e.g. models/random_forest_model.json."""
-        return self.model_path.with_suffix(".json")
-
     @classmethod
     def from_env(cls) -> "Settings":
         defaults = cls()
         return cls(
-            model_path=Path(os.getenv("MODEL_PATH", defaults.model_path)),
+            models_dir=Path(os.getenv("MODELS_DIR", defaults.models_dir)),
+            default_model=os.getenv("DEFAULT_MODEL", defaults.default_model),
             sqlite_path=Path(os.getenv("SQLITE_PATH", defaults.sqlite_path)),
             database_url=os.getenv("DATABASE_URL") or None,
             history_admin_token=os.getenv("HISTORY_ADMIN_TOKEN") or None,

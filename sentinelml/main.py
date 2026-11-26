@@ -16,7 +16,8 @@ from sentinelml import __version__
 from sentinelml.api.routes import router
 from sentinelml.config import Settings
 from sentinelml.database import HistoryRepository, create_repository
-from sentinelml.ml.model import IntrusionModel, ModelLoadError, load_model
+from sentinelml.ml.model import ModelLoadError
+from sentinelml.ml.registry import ModelRegistry, load_registry
 from sentinelml.services.prediction import PredictionService
 
 logging.basicConfig(
@@ -29,18 +30,18 @@ logger = logging.getLogger("sentinelml")
 def create_app(
     settings: Settings | None = None,
     *,
-    model: IntrusionModel | None = None,
+    registry: ModelRegistry | None = None,
     repository: HistoryRepository | None = None,
 ) -> FastAPI:
-    """Build the app. Tests can inject a model or repository."""
+    """Build the app. Tests can inject a model registry or repository."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app_settings = settings or Settings.from_env()
 
         try:
-            app_model = model or load_model(
-                app_settings.model_path, app_settings.model_metadata_path
+            app_registry = registry or load_registry(
+                app_settings.models_dir, app_settings.default_model
             )
         except ModelLoadError:
             logger.exception("Startup aborted: model could not be loaded")
@@ -53,9 +54,12 @@ def create_app(
             logger.warning("HISTORY_ADMIN_TOKEN is not set: /history is disabled")
 
         app.state.settings = app_settings
-        app.state.model = app_model
+        app.state.registry = app_registry
         app.state.repository = app_repository
-        app.state.prediction_service = PredictionService(app_model, app_repository)
+        app.state.prediction_service = PredictionService(app_registry, app_repository)
+        logger.info(
+            "Models available: %s | default=%s", app_registry.names, app_registry.default
+        )
 
         try:
             yield

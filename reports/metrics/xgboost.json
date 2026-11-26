@@ -1,0 +1,44 @@
+{
+  "dataset": "UNSW-NB15 UNSW_NB15_testing-set.csv",
+  "model": "xgboost",
+  "model_version": "20261126-f3f4052",
+  "test_samples": 175341,
+  "features": 42,
+  "threshold": 0.21234874427318573,
+  "accuracy": 0.9148060065814613,
+  "attack_precision": 0.9825028422482878,
+  "attack_recall": 0.890691380162727,
+  "attack_f1": 0.9343471190612227,
+  "attack_f2": 0.907654815191793,
+  "normal_recall": 0.9661964285714286,
+  "false_positive_rate": 0.033803571428571426,
+  "false_negative_rate": 0.10930861983727302,
+  "roc_auc": 0.9863624929224418,
+  "pr_auc": 0.9934355797804861,
+  "confusion_matrix": {
+    "true_negative": 54107,
+    "false_positive": 1893,
+    "false_negative": 13045,
+    "true_positive": 106296
+  },
+  "default_threshold_metrics": {
+    "threshold": 0.5,
+    "samples": 175341,
+    "accuracy": 0.9013008936871582,
+    "attack_precision": 0.9905576015153992,
+    "attack_recall": 0.8632154917421506,
+    "attack_f1": 0.9225127608131101,
+    "attack_f2": 0.8859954967894413,
+    "normal_recall": 0.9824642857142857,
+    "false_positive_rate": 0.017535714285714286,
+    "false_negative_rate": 0.13678450825784935,
+    "roc_auc": 0.9863624929224418,
+    "pr_auc": 0.9934355797804861,
+    "confusion_matrix": {
+      "true_negative": 55018,
+      "false_positive": 982,
+      "false_negative": 16324,
+      "true_positive": 103017
+    }
+  }
+}

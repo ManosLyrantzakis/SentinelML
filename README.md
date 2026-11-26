@@ -1,6 +1,6 @@
 # SentinelML — AI Network Intrusion Detection
 
-SentinelML classifies network flows as **Normal** or **Attack** with a Random Forest trained on the UNSW-NB15 dataset. It serves predictions through a FastAPI REST API, stores prediction history in PostgreSQL (or SQLite locally), and ships a small web dashboard.
+SentinelML classifies network flows as **Normal** or **Attack** with machine learning models (Random Forest and XGBoost) trained on the UNSW-NB15 dataset. It serves predictions through a FastAPI REST API, stores prediction history in PostgreSQL (or SQLite locally), and ships a small web dashboard.
 
 ## Live Demo
 
@@ -12,14 +12,15 @@ SentinelML classifies network flows as **Normal** or **Attack** with a Random Fo
 
 ## Features
 
-- Random Forest classifier with a **tuned decision threshold** chosen to reduce missed attacks
+- **Two live models, Random Forest and XGBoost**: pick one in the dashboard or with `?model=` on the API
+- Each model has its own **tuned decision threshold**, chosen to reduce missed attacks
 - Reproducible training script that compares **Random Forest vs XGBoost**
 - Evaluation with confusion matrix, **ROC-AUC, PR-AUC**, permutation feature importance, and **data-leakage checks**
 - FastAPI API with strict input validation (protocol limits and dataset vocabularies)
 - Prediction history in Neon PostgreSQL with a connection pool; SQLite fallback for local development
 - Private history endpoints protected by a bearer token
 - Health endpoint reporting model version, threshold, and database status
-- 88 automated tests (API, validation, model loading, database layer, ML pipeline) run in GitHub Actions
+- 104 automated tests (API, validation, model loading, database layer, ML pipeline) run in GitHub Actions
 
 ## Model Performance
 
@@ -45,7 +46,7 @@ Test set: `UNSW_NB15_testing-set.csv`, 175,341 flows (68.1% attacks). Attack is 
 | Random Forest | 0.9818 | 0.9909 | 0.310 | **90.25%** | 97.61% | **93.78%** |
 | XGBoost | **0.9864** | **0.9934** | 0.212 | 89.07% | **98.25%** | 93.43% |
 
-XGBoost ranks flows slightly better (higher AUCs). At the recall-oriented thresholds the two models are within about one point of each other. Random Forest stays in production because it catches more attacks at its tuned threshold and needs no extra runtime dependency. Details are in `reports/model_comparison.json`.
+XGBoost ranks flows slightly better (higher AUCs). At the recall-oriented thresholds the two models are within about one point of each other: Random Forest catches more attacks, XGBoost raises fewer false alarms. Both models are deployed. Random Forest is the default, and the dashboard's **Model** selector switches between them live. Details are in `reports/model_comparison.json`.
 
 ### Figures
 
@@ -80,36 +81,38 @@ sentinelml/
 │   ├── routes.py        # HTTP endpoints only
 │   └── dependencies.py  # app-state access, bearer-token auth
 ├── schemas/traffic.py   # request/response models and validation rules
-├── services/prediction.py   # predict + record
+├── services/prediction.py   # predict with the chosen model + record
 ├── database/repository.py   # SQLite and PostgreSQL (pooled) repositories
 └── ml/
     ├── features.py      # feature list and categorical vocabularies
     ├── model.py         # model loading, threshold, predictions
+    ├── registry.py      # all served models, selectable per request
     ├── pipeline.py      # dataset loading, RF / XGBoost pipelines
     └── evaluation.py    # metrics, threshold selection, leakage checks
 scripts/
 ├── train_and_evaluate.py  # train, compare, tune, plot, deploy
-├── evaluate_model.py      # evaluate the served model -> reports/unsw_test_metrics.json
+├── evaluate_model.py      # evaluate the served models -> reports/metrics/<name>.json
 ├── inspect_dataset.py
 └── plots.py
 tests/                     # pytest suite
-models/random_forest_model.joblib   # served model
-models/random_forest_model.json     # its version and decision threshold
-reports/                   # metrics, comparison, leakage report, figures
+models/<name>_model.joblib   # served models (random_forest, xgboost)
+models/<name>_model.json     # each model's version and decision threshold
+reports/                     # per-model metrics, comparison, leakage report, figures
 app.py                     # `uvicorn app:app` entry point
 dashboard.html
 ```
 
-The model and database are initialised in the FastAPI **lifespan** handler, not at import time. If the model file is missing or corrupt, or its features do not match the API schema, startup stops with a single clear error.
+Models and the database are initialised in the FastAPI **lifespan** handler, not at import time. Every `models/*_model.joblib` is loaded. If the default model is missing or corrupt, or its features do not match the API schema, startup stops with a single clear error. An optional model that fails to load is skipped and logged, so it cannot take the API down.
 
 ## API
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/` | – | Service status |
-| GET | `/health` | – | Model name, version, threshold, and database status |
-| POST | `/predict` | – | Classify one flow and store the result |
-| GET | `/metrics` | – | Evaluation report shown on the dashboard |
+| GET | `/health` | – | Loaded models, their versions and thresholds, and database status |
+| GET | `/models` | – | Models available for `?model=` |
+| POST | `/predict?model=xgboost` | – | Classify one flow with the chosen model (default if omitted) and store the result |
+| GET | `/metrics?model=xgboost` | – | Test-set report of the chosen model |
 | GET | `/history?limit=20` | Bearer token | Recent predictions (1–100) |
 | DELETE | `/history` | Bearer token | Delete all prediction history |
 | GET | `/dashboard` | – | Web dashboard |
@@ -131,15 +134,17 @@ The body is a flat JSON object with all 42 UNSW-NB15 features (see `/docs` for t
   "prediction": 1,
   "label": "Attack",
   "attack_probability": 0.84,
-  "threshold": 0.31
+  "threshold": 0.31,
+  "model": "random_forest",
+  "model_version": "20261126-f3f4052"
 }
 ```
 
-`prediction` is 1 when `attack_probability >= threshold`. A model prediction is not, by itself, confirmation of a real attack.
+`prediction` is 1 when `attack_probability >= threshold`, using the chosen model's own threshold. An unknown `model` returns `422`. A model prediction is not, by itself, confirmation of a real attack.
 
 ### History endpoints
 
-Both history endpoints require `Authorization: Bearer <HISTORY_ADMIN_TOKEN>`. If `HISTORY_ADMIN_TOKEN` is not set, they return `503`. The token is compared in constant time. In the dashboard, the **Unlock History** button asks for the token and keeps it only for the current browser tab.
+Each history row records which model made the prediction. Both history endpoints require `Authorization: Bearer <HISTORY_ADMIN_TOKEN>`. If `HISTORY_ADMIN_TOKEN` is not set, they return `503`. The token is compared in constant time. In the dashboard, the **Unlock History** button asks for the token and keeps it only for the current browser tab.
 
 ## Getting Started
 
@@ -160,11 +165,12 @@ Open http://127.0.0.1:8000/dashboard or http://127.0.0.1:8000/docs.
 |---|---|---|
 | `DATABASE_URL` | – | PostgreSQL connection string. Without it, SQLite (`sentinelml_history.db`) is used. |
 | `HISTORY_ADMIN_TOKEN` | – | Token for `/history`. Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
-| `MODEL_PATH` | `models/random_forest_model.joblib` | Model to serve. Its threshold is read from the `.json` file with the same name. |
+| `MODELS_DIR` | `models` | Every `<name>_model.joblib` here is served; its threshold comes from `<name>_model.json` |
+| `DEFAULT_MODEL` | `random_forest` | Model used when a request does not choose one |
 | `SQLITE_PATH` | `sentinelml_history.db` | Local database file |
 | `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` | 1 / 5 | PostgreSQL connection pool size |
 
-See `.env.example`. **Never commit database credentials or tokens.**
+**Never commit database credentials or tokens.**
 
 ## Training and Evaluation
 
@@ -173,8 +179,8 @@ Download UNSW-NB15 (CSV partitions) into `archive/`, then:
 ```bash
 python -m pip install -r requirements-ml.txt
 python -m scripts.train_and_evaluate                         # compare models, write reports + figures
-python -m scripts.train_and_evaluate --deploy random_forest  # also replace the served model
-python -m scripts.evaluate_model                             # re-evaluate the served model
+python -m scripts.train_and_evaluate --deploy random_forest xgboost  # also replace the served models
+python -m scripts.evaluate_model                                     # re-evaluate the served models
 ```
 
 ## Testing
@@ -190,13 +196,13 @@ The PostgreSQL round-trip test runs only when `TEST_DATABASE_URL` points to a te
 - This is an educational portfolio project, not a production intrusion detection system.
 - UNSW-NB15 was captured in a lab testbed. TTL-based shortcuts and distribution shift between the files mean the scores are optimistic for real traffic.
 - About 1 in 10 attacks in the test set is still missed.
-- History records do not store input features or model version yet.
+- History records store the model name, but not the input features or the probability.
 
 ## Roadmap
 
 - Docker image and container-based deployment
 - SHAP explanations per prediction
-- Store the model version and probability with each prediction; drift monitoring
+- Store the probability and input features with each prediction; drift monitoring
 - Evaluation on a second dataset (e.g. CIC-IDS2017)
 
 ## Author

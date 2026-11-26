@@ -1,6 +1,6 @@
 {
   "name": "random_forest",
-  "version": "20261126-4b00bed",
+  "version": "20261126-f3f4052",
   "threshold": 0.31,
   "threshold_selection": {
     "method": "max F2 on out-of-fold training predictions",
@@ -55,6 +55,6 @@
     "is_sm_ips_ports"
   ],
   "trained_on": "UNSW_NB15_training-set.csv",
-  "trained_at": "2026-11-26T19:13:01+00:00",
-  "git_commit": "4b00bed"
+  "trained_at": "2026-11-26T21:39:10+00:00",
+  "git_commit": "f3f4052"
 }

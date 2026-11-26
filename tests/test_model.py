@@ -8,6 +8,7 @@ from sentinelml.config import Settings
 from sentinelml.main import create_app
 from sentinelml.ml.features import FEATURE_COLUMNS
 from sentinelml.ml.model import IntrusionModel, ModelLoadError, ModelMetadata, load_model
+from sentinelml.ml.registry import ModelRegistry, load_registry
 
 
 class FixedProbability:
@@ -91,8 +92,58 @@ def test_threshold_decides_label(traffic, probability, threshold, expected):
 
 
 def test_app_startup_fails_cleanly_when_model_missing(tmp_path, caplog):
-    settings = Settings(model_path=tmp_path / "missing.joblib", sqlite_path=tmp_path / "h.db")
+    settings = Settings(models_dir=tmp_path, sqlite_path=tmp_path / "h.db")
     with pytest.raises(ModelLoadError):
         with TestClient(create_app(settings)):
             pass
     assert "Startup aborted: model could not be loaded" in caplog.text
+
+
+# ---------- registry ----------
+
+def write_model(directory, name, probability=0.4, threshold=None):
+    path = directory / f"{name}_model.joblib"
+    joblib.dump(FixedProbability(probability), path)
+    if threshold is not None:
+        path.with_suffix(".json").write_text(json.dumps({"threshold": threshold}))
+    return path
+
+
+def test_registry_loads_every_model_in_directory(tmp_path):
+    write_model(tmp_path, "random_forest", threshold=0.3)
+    write_model(tmp_path, "xgboost", threshold=0.2)
+
+    registry = load_registry(tmp_path, "random_forest")
+
+    assert registry.names == ["random_forest", "xgboost"]
+    assert registry.resolve("xgboost")[1].threshold == 0.2
+    assert registry.resolve(None)[0] == "random_forest"
+
+
+def test_registry_skips_broken_optional_model(tmp_path, caplog):
+    write_model(tmp_path, "random_forest")
+    (tmp_path / "xgboost_model.joblib").write_bytes(b"broken")
+
+    registry = load_registry(tmp_path, "random_forest")
+
+    assert registry.names == ["random_forest"]
+    assert "Skipping model 'xgboost'" in caplog.text
+
+
+def test_registry_fails_when_default_is_broken(tmp_path):
+    (tmp_path / "random_forest_model.joblib").write_bytes(b"broken")
+    write_model(tmp_path, "xgboost")
+    with pytest.raises(ModelLoadError):
+        load_registry(tmp_path, "random_forest")
+
+
+def test_registry_fails_when_default_is_missing(tmp_path):
+    write_model(tmp_path, "xgboost")
+    with pytest.raises(ModelLoadError, match="Default model"):
+        load_registry(tmp_path, "random_forest")
+
+
+def test_registry_rejects_unknown_name():
+    registry = ModelRegistry({"a": IntrusionModel(FixedProbability(0.1))}, "a")
+    with pytest.raises(KeyError):
+        registry.resolve("b")

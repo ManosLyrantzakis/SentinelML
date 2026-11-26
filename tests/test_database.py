@@ -82,7 +82,7 @@ def test_postgres_add_uses_pool_and_returns_id():
     assert repo.add("t", 1, "Attack") == 42
     sql, params = connection.execute.call_args.args
     assert "RETURNING id" in sql
-    assert params == ("t", 1, "Attack")
+    assert params == ("t", 1, "Attack", None)
 
 
 def test_postgres_errors_are_wrapped():
@@ -106,3 +106,36 @@ def test_postgres_round_trip():
         assert repo.ping()
     finally:
         repo.close()
+
+
+def test_sqlite_stores_model_name(sqlite_repo):
+    sqlite_repo.add("t", 1, "Attack", model="xgboost")
+    assert sqlite_repo.recent(1)[0].model == "xgboost"
+
+
+def test_sqlite_migrates_table_without_model_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.execute(
+            "CREATE TABLE prediction_history (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "timestamp TEXT NOT NULL, prediction INTEGER NOT NULL, label TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO prediction_history (timestamp, prediction, label) "
+            "VALUES (?, ?, ?)",
+            ("old", 0, "Normal"),
+        )
+    connection.close()
+
+    repo = SQLiteHistoryRepository(path)
+    repo.initialize()
+    repo.add("new", 1, "Attack", model="random_forest")
+
+    records = repo.recent(10)
+    assert [(r.timestamp, r.model) for r in records] == [
+        ("new", "random_forest"),
+        ("old", None),
+    ]

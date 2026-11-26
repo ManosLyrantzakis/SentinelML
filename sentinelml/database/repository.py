@@ -32,6 +32,7 @@ class HistoryRecord:
     timestamp: str
     prediction: int
     label: str
+    model: str | None = None
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -42,7 +43,7 @@ class HistoryRepository(ABC):
     def initialize(self) -> None: ...
 
     @abstractmethod
-    def add(self, timestamp: str, prediction: int, label: str) -> int: ...
+    def add(self, timestamp: str, prediction: int, label: str, model: str | None = None) -> int: ...
 
     @abstractmethod
     def recent(self, limit: int) -> list[HistoryRecord]: ...
@@ -73,21 +74,29 @@ class SQLiteHistoryRepository(HistoryRepository):
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         timestamp TEXT NOT NULL,
                         prediction INTEGER NOT NULL,
-                        label TEXT NOT NULL
+                        label TEXT NOT NULL,
+                        model TEXT
                     )
                     """
                 )
+                # Migrate tables created before the model column existed.
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(prediction_history)")
+                }
+                if "model" not in columns:
+                    connection.execute("ALTER TABLE prediction_history ADD COLUMN model TEXT")
         except sqlite3.Error as error:
             raise DatabaseError(f"Cannot initialize SQLite history: {error}") from error
         logger.info("Database mode: SQLite | path=%s", self.path)
 
-    def add(self, timestamp: str, prediction: int, label: str) -> int:
+    def add(self, timestamp: str, prediction: int, label: str, model: str | None = None) -> int:
         try:
             with self._connect() as connection:
                 cursor = connection.execute(
-                    "INSERT INTO prediction_history (timestamp, prediction, label) "
-                    "VALUES (?, ?, ?)",
-                    (timestamp, prediction, label),
+                    "INSERT INTO prediction_history (timestamp, prediction, label, model) "
+                    "VALUES (?, ?, ?, ?)",
+                    (timestamp, prediction, label, model),
                 )
                 return int(cursor.lastrowid)
         except sqlite3.Error as error:
@@ -97,7 +106,7 @@ class SQLiteHistoryRepository(HistoryRepository):
         try:
             with self._connect() as connection:
                 rows = connection.execute(
-                    "SELECT id, timestamp, prediction, label FROM prediction_history "
+                    "SELECT id, timestamp, prediction, label, model FROM prediction_history "
                     "ORDER BY id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
@@ -147,22 +156,27 @@ class PostgresHistoryRepository(HistoryRepository):
                         id BIGSERIAL PRIMARY KEY,
                         timestamp TEXT NOT NULL,
                         prediction INTEGER NOT NULL,
-                        label TEXT NOT NULL
+                        label TEXT NOT NULL,
+                        model TEXT
                     )
                     """
+                )
+                # Migrate tables created before the model column existed.
+                connection.execute(
+                    "ALTER TABLE prediction_history ADD COLUMN IF NOT EXISTS model TEXT"
                 )
         except (psycopg.Error, TimeoutError) as error:
             raise DatabaseError(f"Cannot initialize PostgreSQL history: {error}") from error
         # Never log the connection string: it contains the password.
         logger.info("Database mode: PostgreSQL | database=%s | schema=%s", database, schema)
 
-    def add(self, timestamp: str, prediction: int, label: str) -> int:
+    def add(self, timestamp: str, prediction: int, label: str, model: str | None = None) -> int:
         try:
             with self.pool.connection() as connection:
                 row = connection.execute(
-                    "INSERT INTO prediction_history (timestamp, prediction, label) "
-                    "VALUES (%s, %s, %s) RETURNING id",
-                    (timestamp, prediction, label),
+                    "INSERT INTO prediction_history (timestamp, prediction, label, model) "
+                    "VALUES (%s, %s, %s, %s) RETURNING id",
+                    (timestamp, prediction, label, model),
                 ).fetchone()
                 return int(row[0])
         except psycopg.Error as error:
@@ -172,7 +186,7 @@ class PostgresHistoryRepository(HistoryRepository):
         try:
             with self.pool.connection() as connection:
                 rows = connection.execute(
-                    "SELECT id, timestamp, prediction, label FROM prediction_history "
+                    "SELECT id, timestamp, prediction, label, model FROM prediction_history "
                     "ORDER BY id DESC LIMIT %s",
                     (limit,),
                 ).fetchall()

@@ -103,6 +103,8 @@ class PredictionResponse(BaseModel):
     label: str
     attack_probability: float
     threshold: float
+    model: str
+    model_version: str
 
 
 class HistoryItem(BaseModel):
@@ -110,7 +112,21 @@ class HistoryItem(BaseModel):
     timestamp: str
     prediction: int
     label: str
+    model: str | None = None
 
 
 class HistoryResponse(BaseModel):
     history: list[HistoryItem]
+
+
+class ModelInfo(BaseModel):
+    name: str
+    display_name: str
+    version: str
+    threshold: float
+    default: bool
+
+
+class ModelsResponse(BaseModel):
+    default: str
+    models: list[ModelInfo]

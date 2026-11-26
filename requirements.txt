@@ -10,3 +10,5 @@ psycopg[binary,pool]==3.3.6
 psycopg-pool==3.3.3
 pytest==9.1.1
 httpx2==2.13.1
+# CPU-only build (about 6 MB instead of 57 MB + CUDA libraries); needed to load the XGBoost model.
+xgboost-cpu==3.4.1

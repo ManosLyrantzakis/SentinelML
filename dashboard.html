@@ -142,6 +142,19 @@ textarea {
   outline:none;
 }
 textarea:focus { border-color:var(--cyan); }
+.model-picker { display:inline-flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; }
+select {
+  font:inherit;
+  font-size:12px;
+  font-weight:700;
+  color:var(--text);
+  background:var(--panel2);
+  border:1px solid #30415d;
+  border-radius:8px;
+  padding:7px 10px;
+  cursor:pointer;
+}
+select:focus { outline:none; border-color:var(--cyan); }
 .btn {
   border:0;
   border-radius:8px;
@@ -244,7 +257,7 @@ a { color:var(--cyan); text-decoration:none; }
 
     <div class="sidebar-note">
       <div class="cyan">● Portfolio project</div>
-      <p>Machine-learning network traffic classification using a Random Forest model.</p>
+      <p>Machine-learning network traffic classification. Switch between Random Forest and XGBoost live.</p>
       <a href="/docs">Explore API docs ↗</a>
     </div>
   </aside>
@@ -294,7 +307,12 @@ a { color:var(--cyan); text-decoration:none; }
       <section class="panel" id="analysis">
         <div class="panel-head">
           <h2>Traffic Analysis</h2>
-          <span class="pill">RANDOM FOREST</span>
+          <label class="model-picker">
+            Model
+            <select id="modelSelect" aria-label="Model used for predictions and metrics">
+              <option value="">Default</option>
+            </select>
+          </label>
         </div>
 
         <p class="muted small">
@@ -367,7 +385,7 @@ a { color:var(--cyan); text-decoration:none; }
       <section class="panel" id="performance">
         <div class="panel-head">
           <h2>Model Performance</h2>
-          <span class="pill">TEST SET</span>
+          <span class="pill" id="perfModelPill">TEST SET</span>
         </div>
 
         <p class="muted small">
@@ -446,12 +464,13 @@ a { color:var(--cyan); text-decoration:none; }
             <tr>
               <th>TIME</th>
               <th>RESULT</th>
+              <th>MODEL</th>
               <th>MODEL OUTPUT</th>
             </tr>
           </thead>
           <tbody id="historyRows">
             <tr>
-              <td colspan="3" class="empty">Loading prediction history...</td>
+              <td colspan="4" class="empty">Loading prediction history...</td>
             </tr>
           </tbody>
         </table>
@@ -486,6 +505,75 @@ const originalSample = textarea.value;
 
 let isAnalyzing = false;
 let isClearingHistory = false;
+
+
+// --------------------------------------------------
+// MODEL SELECTION (per request; remembered in this browser)
+// --------------------------------------------------
+
+const modelSelect = $("modelSelect");
+const MODEL_KEY = "sentinelml-model";
+const modelNames = { random_forest: "Random Forest", xgboost: "XGBoost" };
+
+function displayName(name) {
+  if (!name) return "Model";
+  return modelNames[name] || String(name).replace(/_/g, " ");
+}
+
+function selectedModel() {
+  return modelSelect.value || "";
+}
+
+function withModel(path) {
+  const model = selectedModel();
+  return model ? path + "?model=" + encodeURIComponent(model) : path;
+}
+
+async function loadModels() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(MODEL_KEY);
+  } catch {
+    saved = null;
+  }
+
+  try {
+    const response = await fetch("/models", {
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) throw new Error("Models API returned HTTP " + response.status);
+
+    const data = await response.json();
+    const models = Array.isArray(data.models) ? data.models : [];
+    if (models.length === 0) return;
+
+    modelSelect.replaceChildren();
+    models.forEach(model => {
+      modelNames[model.name] = model.display_name || displayName(model.name);
+      const option = document.createElement("option");
+      option.value = model.name;
+      option.textContent =
+        modelNames[model.name] + (model.default ? " (default)" : "");
+      modelSelect.appendChild(option);
+    });
+
+    const names = models.map(model => model.name);
+    modelSelect.value = names.includes(saved) ? saved : data.default;
+  } catch (error) {
+    // Keep the "Default" option: the API then uses its default model.
+    console.error("Failed to load model list:", error);
+  }
+}
+
+modelSelect.addEventListener("change", () => {
+  try {
+    localStorage.setItem(MODEL_KEY, selectedModel());
+  } catch {
+    // Storage unavailable: the choice lasts until the page is reloaded.
+  }
+  result.style.display = "none";
+  loadModelMetrics();
+});
 
 
 // --------------------------------------------------
@@ -531,7 +619,7 @@ function showHistoryMessage(message) {
   const tr = document.createElement("tr");
   const td = document.createElement("td");
 
-  td.colSpan = 3;
+  td.colSpan = 4;
   td.className = "empty";
   td.textContent = message;
 
@@ -594,7 +682,7 @@ async function renderHistory() {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
 
-      td.colSpan = 3;
+      td.colSpan = 4;
       td.className = "empty";
       td.textContent =
         "No predictions yet. Analyze traffic to create your first entry.";
@@ -608,6 +696,7 @@ async function renderHistory() {
       const tr = document.createElement("tr");
       const timeCell = document.createElement("td");
       const labelCell = document.createElement("td");
+      const modelCell = document.createElement("td");
       const outputCell = document.createElement("td");
       const tag = document.createElement("span");
 
@@ -623,9 +712,10 @@ async function renderHistory() {
       tag.textContent = String(item.label ?? "Unknown");
       labelCell.appendChild(tag);
 
+      modelCell.textContent = item.model ? displayName(item.model) : "—";
       outputCell.textContent = String(item.prediction ?? "N/A");
 
-      tr.append(timeCell, labelCell, outputCell);
+      tr.append(timeCell, labelCell, modelCell, outputCell);
       rows.appendChild(tr);
     });
 
@@ -635,7 +725,7 @@ async function renderHistory() {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
 
-    td.colSpan = 3;
+    td.colSpan = 4;
     td.className = "empty";
     td.textContent =
       "Unable to load history. Check that the backend is running and the /history endpoint exists.";
@@ -768,7 +858,7 @@ analyzeButton.addEventListener("click", async () => {
       throw new Error("Enter one JSON object containing the traffic features.");
     }
 
-    const response = await fetch("/predict", {
+    const response = await fetch(withModel("/predict"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -804,7 +894,7 @@ analyzeButton.addEventListener("click", async () => {
       : "✓ Normal predicted";
 
     $("resultText").textContent =
-      "Model output: " + data.label +
+      displayName(data.model) + " output: " + data.label +
       " (prediction: " + data.prediction + ", attack probability " +
       (Number(data.attack_probability) * 100).toFixed(1) + "%, threshold " +
       (Number(data.threshold) * 100).toFixed(1) + "%). " +
@@ -846,7 +936,7 @@ resetButton.addEventListener("click", () => {
 
 async function loadModelMetrics() {
   try {
-    const response = await fetch("/metrics", {
+    const response = await fetch(withModel("/metrics"), {
       headers: { "Accept": "application/json" }
     });
 
@@ -906,8 +996,12 @@ async function loadModelMetrics() {
     if (typeof metrics.roc_auc === "number") parts.push("ROC-AUC " + metrics.roc_auc.toFixed(4));
     if (typeof metrics.pr_auc === "number") parts.push("PR-AUC " + metrics.pr_auc.toFixed(4));
     if (typeof metrics.threshold === "number") parts.push("decision threshold " + metrics.threshold.toFixed(3));
-    if (metrics.model) parts.push("model " + metrics.model + (metrics.model_version ? " " + metrics.model_version : ""));
+    if (metrics.model_version) parts.push("version " + metrics.model_version);
     $("ranking-metrics").textContent = parts.join(" · ");
+
+    if (metrics.model) {
+      $("perfModelPill").textContent = displayName(metrics.model).toUpperCase() + " · TEST SET";
+    }
 
   } catch (error) {
     // The values already in the HTML remain visible as fallback values.
@@ -922,7 +1016,7 @@ async function loadModelMetrics() {
 
 checkApi();
 renderHistory();
-loadModelMetrics();
+loadModels().then(loadModelMetrics);
 </script>
 
 </body>

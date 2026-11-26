@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from sentinelml.config import Settings
 from sentinelml.main import create_app
-from sentinelml.ml.model import load_model
+from sentinelml.ml.registry import load_registry
 
 ADMIN_TOKEN = "test-secret"
 AUTH = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
@@ -31,9 +31,14 @@ def traffic():
 
 
 @pytest.fixture(scope="session")
-def real_model():
+def real_registry():
     settings = Settings()
-    return load_model(settings.model_path, settings.model_metadata_path)
+    return load_registry(settings.models_dir, settings.default_model)
+
+
+@pytest.fixture(scope="session")
+def real_model(real_registry):
+    return real_registry.resolve(None)[1]
 
 
 @pytest.fixture
@@ -42,7 +47,7 @@ def settings(tmp_path):
 
 
 @pytest.fixture
-def client(settings, real_model):
-    app = create_app(settings, model=real_model)
+def client(settings, real_registry):
+    app = create_app(settings, registry=real_registry)
     with TestClient(app) as test_client:
         yield test_client

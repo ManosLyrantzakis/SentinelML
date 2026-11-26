@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-26T19:13:01+00:00",
-  "git_commit": "4b00bed",
+  "generated_at": "2026-11-26T21:39:10+00:00",
+  "git_commit": "f3f4052",
   "train_file": "UNSW_NB15_training-set.csv",
   "test_file": "UNSW_NB15_testing-set.csv",
   "train_rows": 82332,
@@ -138,7 +138,7 @@
           "std": 0.00014295617174595407
         }
       },
-      "seconds": 72.6
+      "seconds": 87.2
     },
     "xgboost": {
       "threshold_selection": {
@@ -271,7 +271,7 @@
           "std": 6.81214356252072e-05
         }
       },
-      "seconds": 47.1
+      "seconds": 50.6
     }
   }
 }

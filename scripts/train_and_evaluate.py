@@ -2,15 +2,16 @@
 
 Usage (from the project root):
     python -m scripts.train_and_evaluate
-    python -m scripts.train_and_evaluate --deploy random_forest
+    python -m scripts.train_and_evaluate --deploy random_forest xgboost
 
 Outputs:
     reports/model_comparison.json   metrics for both models
     reports/leakage_report.json     split and feature leakage checks
     reports/figures/*.png           confusion matrix, ROC, PR, threshold, importance
-With --deploy NAME the chosen model is also written to
+With --deploy NAME [NAME ...] each chosen model is written to
 models/NAME_model.joblib with a sidecar NAME_model.json (threshold + version),
-and reports/unsw_test_metrics.json is refreshed for the dashboard.
+and its test report to reports/metrics/NAME.json. The API serves every model
+in models/ and the dashboard lets the user pick one.
 
 The decision threshold is chosen on 5-fold out-of-fold predictions from the
 training set. Identical rows share a group so a duplicate never sits in both
@@ -100,7 +101,8 @@ def main() -> None:
     parser.add_argument("--beta", type=float, default=2.0,
                         help="F-beta used to pick the threshold (2 favours recall)")
     parser.add_argument("--importance-sample", type=int, default=20_000)
-    parser.add_argument("--deploy", choices=["random_forest", "xgboost"])
+    parser.add_argument("--deploy", nargs="+", default=[],
+                        choices=["random_forest", "xgboost"])
     args = parser.parse_args()
 
     print(f"Loading {args.train.name} and {args.test.name} ...")
@@ -179,8 +181,10 @@ def main() -> None:
     plots.threshold_curves(curves, results, FIGURES / "threshold_curve.png")
     plots.feature_importance(importances, FIGURES / "feature_importance.png")
 
-    if args.deploy:
-        deploy(args.deploy, fitted[args.deploy], results[args.deploy], comparison)
+    for name in args.deploy:
+        if name not in fitted:
+            parser.error(f"--deploy {name} requires {name} in --models")
+        deploy(name, fitted[name], results[name], comparison)
 
     print("Done.")
 
@@ -213,7 +217,9 @@ def deploy(name: str, model, result: dict, comparison: dict) -> None:
         **{k: v for k, v in tuned.items() if k != "samples"},
         "default_threshold_metrics": result["test_default"],
     }
-    (REPORTS / "unsw_test_metrics.json").write_text(
+    metrics_dir = REPORTS / "metrics"
+    metrics_dir.mkdir(exist_ok=True)
+    (metrics_dir / f"{name}.json").write_text(
         json.dumps(dashboard_metrics, indent=2), "utf-8"
     )
     print(f"Deployed {name} -> {model_path.name} (threshold {metadata['threshold']:.3f})")

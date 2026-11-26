@@ -15,11 +15,12 @@ def test_home(client):
     assert response.json()["status"] == "running"
 
 
-def test_health_reports_model_and_database(client):
+def test_health_reports_models_and_database(client):
     body = client.get("/health").json()
     assert body["status"] == "ok"
     assert body["database"] == "ok"
-    assert 0 < body["model"]["threshold"] < 1
+    assert body["default_model"] == "random_forest"
+    assert all(0 < m["threshold"] < 1 for m in body["models"])
 
 
 def test_predict_returns_consistent_result(client, traffic):
@@ -52,14 +53,14 @@ def test_predict_logs_success(client, traffic, caplog):
 
 
 class FailingRepository(SQLiteHistoryRepository):
-    def add(self, timestamp, prediction, label):
+    def add(self, timestamp, prediction, label, model=None):
         raise DatabaseError("database unavailable")
 
 
-def test_predict_database_error_returns_503_and_logs(settings, real_model, traffic, caplog):
+def test_predict_database_error_returns_503_and_logs(settings, real_registry, traffic, caplog):
     app = create_app(
         settings,
-        model=real_model,
+        registry=real_registry,
         repository=FailingRepository(settings.sqlite_path),
     )
     with TestClient(app) as failing_client:
@@ -77,9 +78,9 @@ def test_metrics_endpoint_returns_report(client):
     assert "attack_recall" in response.json()
 
 
-def test_metrics_missing_report_returns_404(tmp_path, real_model):
-    settings = Settings(sqlite_path=tmp_path / "h.db", metrics_path=tmp_path / "none.json")
-    with TestClient(create_app(settings, model=real_model)) as test_client:
+def test_metrics_missing_report_returns_404(tmp_path, real_registry):
+    settings = Settings(sqlite_path=tmp_path / "h.db", metrics_dir=tmp_path)
+    with TestClient(create_app(settings, registry=real_registry)) as test_client:
         assert test_client.get("/metrics").status_code == 404
 
 
@@ -107,9 +108,9 @@ def test_history_rejects_malformed_header(client, header):
 
 
 @pytest.mark.parametrize("method", ["get", "delete"])
-def test_history_disabled_without_configured_token(tmp_path, real_model, method):
+def test_history_disabled_without_configured_token(tmp_path, real_registry, method):
     settings = Settings(sqlite_path=tmp_path / "h.db", history_admin_token=None)
-    with TestClient(create_app(settings, model=real_model)) as test_client:
+    with TestClient(create_app(settings, registry=real_registry)) as test_client:
         response = getattr(test_client, method)("/history", headers=AUTH)
     assert response.status_code == 503
 
@@ -129,3 +130,46 @@ def test_clear_history_with_valid_token(client, traffic):
     assert response.status_code == 200
     assert response.json() == {"message": "Prediction history cleared", "deleted": 2}
     assert client.get("/history", headers=AUTH).json()["history"] == []
+
+
+# ---------- model selection ----------
+
+def test_models_lists_default_first(client):
+    body = client.get("/models").json()
+    names = [m["name"] for m in body["models"]]
+    assert body["default"] == "random_forest"
+    assert names[0] == "random_forest"
+    assert "xgboost" in names
+
+
+def test_predict_uses_default_model(client, traffic):
+    result = client.post("/predict", json=traffic).json()
+    assert result["model"] == "random_forest"
+
+
+def test_predict_with_selected_model(client, traffic):
+    response = client.post("/predict?model=xgboost", json=traffic)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["model"] == "xgboost"
+    assert result["prediction"] == int(result["attack_probability"] >= result["threshold"])
+
+
+def test_history_records_the_model(client, traffic):
+    client.post("/predict?model=xgboost", json=traffic)
+    client.post("/predict", json=traffic)
+    history = client.get("/history", headers=AUTH).json()["history"]
+    assert [h["model"] for h in history[:2]] == ["random_forest", "xgboost"]
+
+
+@pytest.mark.parametrize("name", ["nope", "../random_forest", "random_forest_model"])
+def test_unknown_model_is_rejected(client, traffic, name):
+    assert client.post("/predict", params={"model": name}, json=traffic).status_code == 422
+    assert client.get("/metrics", params={"model": name}).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["random_forest", "xgboost"])
+def test_metrics_per_model(client, name):
+    body = client.get("/metrics", params={"model": name}).json()
+    assert body["model"] == name
+    assert 0 < body["attack_recall"] <= 1

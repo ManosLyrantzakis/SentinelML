@@ -1,7 +1,7 @@
 {
   "dataset": "UNSW-NB15 UNSW_NB15_testing-set.csv",
   "model": "random_forest",
-  "model_version": "20261126-4b00bed",
+  "model_version": "20261126-f3f4052",
   "test_samples": 175341,
   "features": 42,
   "threshold": 0.31,
