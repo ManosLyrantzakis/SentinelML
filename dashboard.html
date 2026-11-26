@@ -266,25 +266,25 @@ a { color:var(--cyan); text-decoration:none; }
     <section class="grid metrics" aria-label="Model metrics">
       <div class="metric">
         <div class="metric-label">TEST ACCURACY</div>
-        <div class="metric-value cyan" id="accuracy-value">90.25%</div>
+        <div class="metric-value cyan" id="accuracy-value">91.85%</div>
         <div class="metric-foot">Held-out test set</div>
       </div>
 
       <div class="metric">
         <div class="metric-label">ATTACK PRECISION</div>
-        <div class="metric-value" id="precision-value">98.78%</div>
+        <div class="metric-value" id="precision-value">97.61%</div>
         <div class="metric-foot">Predicted attacks that were attacks</div>
       </div>
 
       <div class="metric">
         <div class="metric-label">ATTACK RECALL</div>
-        <div class="metric-value yellow" id="recall-value">86.75%</div>
+        <div class="metric-value yellow" id="recall-value">90.25%</div>
         <div class="metric-foot">Attacks detected in the test set</div>
       </div>
 
       <div class="metric">
         <div class="metric-label">ATTACK F1-SCORE</div>
-        <div class="metric-value green" id="f1-value">92.38%</div>
+        <div class="metric-value green" id="f1-value">93.78%</div>
         <div class="metric-foot">Precision/recall balance</div>
       </div>
     </section>
@@ -376,26 +376,26 @@ a { color:var(--cyan); text-decoration:none; }
 
         <div class="bar-row">
           <span>Accuracy</span>
-          <div class="bar"><div class="fill" id="accuracy-bar" style="width:90.25%"></div></div>
-          <strong id="accuracy-bar-value">90.25%</strong>
+          <div class="bar"><div class="fill" id="accuracy-bar" style="width:91.85%"></div></div>
+          <strong id="accuracy-bar-value">91.85%</strong>
         </div>
 
         <div class="bar-row">
           <span>Precision</span>
-          <div class="bar"><div class="fill" id="precision-bar" style="width:98.78%"></div></div>
-          <strong id="precision-bar-value">98.78%</strong>
+          <div class="bar"><div class="fill" id="precision-bar" style="width:97.61%"></div></div>
+          <strong id="precision-bar-value">97.61%</strong>
         </div>
 
         <div class="bar-row">
           <span>Recall</span>
-          <div class="bar"><div class="fill" id="recall-bar" style="width:86.75%"></div></div>
-          <strong id="recall-bar-value">86.75%</strong>
+          <div class="bar"><div class="fill" id="recall-bar" style="width:90.25%"></div></div>
+          <strong id="recall-bar-value">90.25%</strong>
         </div>
 
         <div class="bar-row">
           <span>F1-score</span>
-          <div class="bar"><div class="fill" id="f1-bar" style="width:92.38%"></div></div>
-          <strong id="f1-bar-value">92.38%</strong>
+          <div class="bar"><div class="fill" id="f1-bar" style="width:93.78%"></div></div>
+          <strong id="f1-bar-value">93.78%</strong>
         </div>
 
         <h3 style="margin-top:28px">Confusion Matrix</h3>
@@ -404,21 +404,23 @@ a { color:var(--cyan); text-decoration:none; }
         <div class="matrix">
           <div class="cell">
             <span>True Negative (TN)</span>
-            <strong class="green" id="tn-value">54,720</strong>
+            <strong class="green" id="tn-value">53,359</strong>
           </div>
           <div class="cell">
             <span>False Positive (FP)</span>
-            <strong class="yellow" id="fp-value">1,280</strong>
+            <strong class="yellow" id="fp-value">2,641</strong>
           </div>
           <div class="cell">
             <span>False Negative (FN)</span>
-            <strong class="red" id="fn-value">15,809</strong>
+            <strong class="red" id="fn-value">11,641</strong>
           </div>
           <div class="cell">
             <span>True Positive (TP)</span>
-            <strong class="green" id="tp-value">103,532</strong>
+            <strong class="green" id="tp-value">107,700</strong>
           </div>
         </div>
+
+        <p class="muted small" id="ranking-metrics"></p>
 
         <p class="muted small">
           The false negatives matter: some attacks were missed during evaluation.
@@ -432,7 +434,10 @@ a { color:var(--cyan); text-decoration:none; }
           <h2>Prediction History</h2>
           <div class="muted small">Recent predictions saved by the backend</div>
         </div>
-        <button class="btn secondary" id="clearHistory">Clear History</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary" id="unlockHistory">Unlock History</button>
+          <button class="btn secondary" id="clearHistory">Clear History</button>
+        </div>
       </div>
 
       <div class="table-wrap">
@@ -453,7 +458,8 @@ a { color:var(--cyan); text-decoration:none; }
       </div>
 
       <div class="muted small" style="margin-top:12px">
-        History is retrieved from the backend API.
+        History is private: it is retrieved from the backend API with the admin token.
+        The token is kept only for this browser tab.
       </div>
     </section>
 
@@ -474,11 +480,77 @@ const textarea = $("traffic");
 const analyzeButton = $("analyze");
 const resetButton = $("reset");
 const clearHistoryButton = $("clearHistory");
+const unlockHistoryButton = $("unlockHistory");
 const result = $("result");
 const originalSample = textarea.value;
 
 let isAnalyzing = false;
 let isClearingHistory = false;
+
+
+// --------------------------------------------------
+// ADMIN TOKEN (kept for this tab only)
+// --------------------------------------------------
+
+const TOKEN_KEY = "sentinelml-admin-token";
+let adminToken = null;
+
+try {
+  adminToken = sessionStorage.getItem(TOKEN_KEY);
+} catch {
+  adminToken = null;
+}
+
+function setAdminToken(value) {
+  adminToken = value;
+  try {
+    if (value) sessionStorage.setItem(TOKEN_KEY, value);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage unavailable: keep the token in memory only.
+  }
+  unlockHistoryButton.textContent = value ? "Lock History" : "Unlock History";
+}
+
+function askForToken(message) {
+  const value = window.prompt(message);
+  if (!value || !value.trim()) return null;
+  setAdminToken(value.trim());
+  return adminToken;
+}
+
+function authHeaders() {
+  return {
+    Accept: "application/json",
+    Authorization: `Bearer ${adminToken}`
+  };
+}
+
+function showHistoryMessage(message) {
+  const rows = $("historyRows");
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+
+  td.colSpan = 3;
+  td.className = "empty";
+  td.textContent = message;
+
+  tr.appendChild(td);
+  rows.replaceChildren(tr);
+}
+
+unlockHistoryButton.addEventListener("click", async () => {
+  if (adminToken) {
+    setAdminToken(null);
+    showHistoryMessage("History is locked. Unlock it with the admin token.");
+    return;
+  }
+  if (askForToken("Enter admin token to view prediction history:")) {
+    await renderHistory();
+  }
+});
+
+setAdminToken(adminToken);
 
 
 // --------------------------------------------------
@@ -488,12 +560,28 @@ let isClearingHistory = false;
 async function renderHistory() {
   const rows = $("historyRows");
 
+  if (!adminToken) {
+    showHistoryMessage("History is private. Click \"Unlock History\" and enter the admin token.");
+    return;
+  }
+
   rows.replaceChildren();
 
   try {
     const response = await fetch("/history?limit=20", {
-      headers: { "Accept": "application/json" }
+      headers: authHeaders()
     });
+
+    if (response.status === 401) {
+      setAdminToken(null);
+      showHistoryMessage("The admin token was rejected. Unlock again with the correct token.");
+      return;
+    }
+
+    if (response.status === 503) {
+      showHistoryMessage("History access is not configured on the server.");
+      return;
+    }
 
     if (!response.ok) {
       throw new Error("History API returned HTTP " + response.status);
@@ -572,11 +660,9 @@ clearHistoryButton.addEventListener("click", async () => {
 
   if (!confirmed) return;
 
-  const adminToken = window.prompt(
-    "Enter admin token to clear prediction history:"
-  );
-
-  if (!adminToken || !adminToken.trim()) return;
+  if (!adminToken && !askForToken("Enter admin token to clear prediction history:")) {
+    return;
+  }
 
   isClearingHistory = true;
   clearHistoryButton.disabled = true;
@@ -585,11 +671,12 @@ clearHistoryButton.addEventListener("click", async () => {
   try {
     const response = await fetch("/history", {
       method: "DELETE",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${adminToken.trim()}`
-      }
+      headers: authHeaders()
     });
+
+    if (response.status === 401) {
+      setAdminToken(null);
+    }
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
@@ -718,10 +805,11 @@ analyzeButton.addEventListener("click", async () => {
 
     $("resultText").textContent =
       "Model output: " + data.label +
-      " (prediction: " + data.prediction + "). " +
+      " (prediction: " + data.prediction + ", attack probability " +
+      (Number(data.attack_probability) * 100).toFixed(1) + "%, threshold " +
+      (Number(data.threshold) * 100).toFixed(1) + "%). " +
       "This classification is not proof of a real attack.";
 
-    // The backend saves the prediction in SQLite.
     // Reload the table from the backend instead of browser storage.
     await renderHistory();
 
@@ -813,6 +901,13 @@ async function loadModelMetrics() {
         }
       }
     }
+
+    const parts = [];
+    if (typeof metrics.roc_auc === "number") parts.push("ROC-AUC " + metrics.roc_auc.toFixed(4));
+    if (typeof metrics.pr_auc === "number") parts.push("PR-AUC " + metrics.pr_auc.toFixed(4));
+    if (typeof metrics.threshold === "number") parts.push("decision threshold " + metrics.threshold.toFixed(3));
+    if (metrics.model) parts.push("model " + metrics.model + (metrics.model_version ? " " + metrics.model_version : ""));
+    $("ranking-metrics").textContent = parts.join(" · ");
 
   } catch (error) {
     // The values already in the HTML remain visible as fallback values.

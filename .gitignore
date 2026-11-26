@@ -1,8 +1,10 @@
-
 # Python
 __pycache__/
 *.py[cod]
+
+# Virtual environments
 .venv/
+.venv-old/
 venv/
 
 # Jupyter
@@ -10,31 +12,23 @@ venv/
 
 # Dataset — do not upload
 archive/
+archive.zip
 
 # Local environment and secrets
 .env
 .env.*
 !.env.example
+New Text Document*.txt
 
 # Test and cache files
 .pytest_cache/
 .coverage
 
-# OS files
-.DS_Store
-Thumbs.db
-
-
-archive.zip
-# Local prediction history database
-sentinelml_history.db
-
-# Python virtual environments
-.venv/
-.venv-old/
-venv/
-
 # Local databases
 *.db
 *.sqlite
 *.sqlite3
+
+# OS files
+.DS_Store
+Thumbs.db

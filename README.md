@@ -1,208 +1,204 @@
 # SentinelML — AI Network Intrusion Detection
 
-SentinelML is a machine learning application that classifies network traffic as **Normal** or **Attack** using a Random Forest classifier trained on the UNSW-NB15 dataset.
-
-The project combines a machine learning pipeline, a FastAPI REST API, persistent prediction history, and a web dashboard. It is deployed on Render and uses Neon PostgreSQL for cloud-based prediction storage.
+SentinelML classifies network flows as **Normal** or **Attack** with a Random Forest trained on the UNSW-NB15 dataset. It serves predictions through a FastAPI REST API, stores prediction history in PostgreSQL (or SQLite locally), and ships a small web dashboard.
 
 ## Live Demo
 
-- **Live Dashboard:** https://sentinelml-49na.onrender.com/dashboard
-- **API Documentation (Swagger UI):** https://sentinelml-49na.onrender.com/docs
-- **GitHub Repository:** https://github.com/ManosLyrantzakis/SentinelML
+- **Dashboard:** https://sentinelml-49na.onrender.com/dashboard
+- **API docs (Swagger UI):** https://sentinelml-49na.onrender.com/docs
+- **Repository:** https://github.com/ManosLyrantzakis/SentinelML
 
-> Note: The deployed service may take a short time to wake up after a period of inactivity.
+> The free Render instance may take a short time to wake up after inactivity.
 
 ## Features
 
-- Network traffic classification using machine learning
-- Random Forest model trained on the UNSW-NB15 dataset
-- Data preprocessing and feature preparation with scikit-learn
-- REST API built with FastAPI
-- Interactive API documentation through Swagger UI
-- Persistent prediction history using Neon PostgreSQL
-- Local SQLite database fallback when PostgreSQL is not configured
-- Web dashboard for viewing predictions and history
-- Automated tests with pytest
-- Continuous integration with GitHub Actions
-- Saved model for inference using joblib
-
-## Tech Stack
-
-| Technology | Purpose |
-|---|---|
-| Python | Application and ML development |
-| pandas | Data manipulation |
-| scikit-learn | Preprocessing, model training and inference |
-| Random Forest | Network traffic classification |
-| FastAPI | REST API |
-| Uvicorn | ASGI server |
-| PostgreSQL / Neon | Cloud prediction history |
-| SQLite | Local database fallback |
-| joblib | Model serialization |
-| pytest | Automated testing |
-| GitHub Actions | Continuous integration |
-| Render | Application deployment |
+- Random Forest classifier with a **tuned decision threshold** chosen to reduce missed attacks
+- Reproducible training script that compares **Random Forest vs XGBoost**
+- Evaluation with confusion matrix, **ROC-AUC, PR-AUC**, permutation feature importance, and **data-leakage checks**
+- FastAPI API with strict input validation (protocol limits and dataset vocabularies)
+- Prediction history in Neon PostgreSQL with a connection pool; SQLite fallback for local development
+- Private history endpoints protected by a bearer token
+- Health endpoint reporting model version, threshold, and database status
+- 88 automated tests (API, validation, model loading, database layer, ML pipeline) run in GitHub Actions
 
 ## Model Performance
 
-Evaluation on the selected UNSW-NB15 test set:
+Test set: `UNSW_NB15_testing-set.csv`, 175,341 flows (68.1% attacks). Attack is the positive class.
 
-| Metric | Score |
-|---|---:|
-| Accuracy | 90.25% |
-| Attack Precision | 98.78% |
-| Attack Recall | 86.75% |
-| Attack F1-score | 92.38% |
+| Metric | Threshold 0.50 | **Tuned threshold 0.31 (deployed)** |
+|---|---:|---:|
+| Accuracy | 90.36% | **91.85%** |
+| Attack precision | 98.75% | **97.61%** |
+| Attack recall | 86.95% | **90.25%** |
+| Attack F1 | 92.47% | **93.78%** |
+| Missed attacks (false negatives) | 15,578 | **11,641** |
+| False alarms (false positives) | 1,317 | **2,641** |
+| ROC-AUC | 0.9818 | 0.9818 |
+| PR-AUC | 0.9909 | 0.9909 |
 
-These results reflect performance on the selected dataset and test split. They do not guarantee equivalent performance on real-world network traffic.
+**Why the threshold is lower than 0.5.** In intrusion detection a missed attack usually costs more than a false alarm. The threshold maximises the F2 score (recall counts twice as much as precision). It is selected on 5-fold out-of-fold predictions from the **training** set, never on the test set. The lower threshold cuts missed attacks by 25%. The cost is about 1,300 extra false alarms, and the false positive rate rises from 2.4% to 4.7%.
 
-The model missed some attacks in the test set. Further evaluation, false-negative analysis, and threshold tuning would be necessary before considering any real-world security application.
+### Random Forest vs XGBoost
+
+| Model | ROC-AUC | PR-AUC | Tuned threshold | Recall | Precision | F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Random Forest | 0.9818 | 0.9909 | 0.310 | **90.25%** | 97.61% | **93.78%** |
+| XGBoost | **0.9864** | **0.9934** | 0.212 | 89.07% | **98.25%** | 93.43% |
+
+XGBoost ranks flows slightly better (higher AUCs). At the recall-oriented thresholds the two models are within about one point of each other. Random Forest stays in production because it catches more attacks at its tuned threshold and needs no extra runtime dependency. Details are in `reports/model_comparison.json`.
+
+### Figures
+
+| | |
+|---|---|
+| ![Confusion matrix](reports/figures/confusion_matrix.png) | ![Threshold curve](reports/figures/threshold_curve.png) |
+| ![ROC curve](reports/figures/roc_curve.png) | ![PR curve](reports/figures/pr_curve.png) |
+
+![Feature importance](reports/figures/feature_importance.png)
+
+The most important features in both models are TTL-based (`sttl`, `ct_state_ttl`, `dttl`). This is a known property of UNSW-NB15: in the capture testbed, attack traffic has characteristic TTL values. It inflates scores on this dataset and probably will not transfer to other networks.
+
+### Data leakage and split checks
+
+From `reports/leakage_report.json`:
+
+- **Preprocessing** (one-hot encoding) is fitted inside the scikit-learn pipeline, on training data only.
+- **`id`, `attack_cat`, and `label` are excluded** from the features. `id` alone predicts the label with AUC 0.72, because the rows are ordered by class.
+- **The file names are swapped compared with the official partition.** In this copy the "training" file has 82,332 rows and the "testing" file has 175,341; the official sizes are the reverse. The model is trained on the smaller file.
+- **Duplicates:** 34% of the training rows are exact duplicates, and 10,279 test rows (5.9%) also appear in the training set. Cross-validation groups identical rows, so a duplicate never sits in both the fitting and the validation fold. On test rows never seen in training, recall is 90.01% and ROC-AUC 0.9827, so the overlap does not inflate the headline numbers.
+- **Distribution shift:** cross-validated recall on training data is 96.6%, but 90.3% on the test file. The test file contains categories the training file never had (for example `icmp`, `rtp`, and the states `ECO`, `PAR`, `URN`, `no`).
+
+These results describe one benchmark dataset. They do not guarantee similar performance on real network traffic.
 
 ## Architecture
 
-The application follows this workflow:
-
-1. Network traffic features are submitted to the API.
-2. FastAPI validates the input using a Pydantic model.
-3. The trained Random Forest model predicts whether the traffic is Normal or an Attack.
-4. The prediction and timestamp are stored in the configured database.
-5. The API returns the prediction result.
-6. The dashboard displays prediction information and history.
-
-## Project Structure
-
 ```text
-SentinelML/
-├── app.py
-├── test_app.py
-├── machine_learning.ipynb
-├── models/
-│   └── random_forest_model.joblib
-├── reports/
-│   └── baseline_metrics.json
-├── requirements.txt
-└── .gitignore
+sentinelml/
+├── main.py              # app factory + lifespan (loads model, opens DB pool)
+├── config.py            # settings from environment variables
+├── api/
+│   ├── routes.py        # HTTP endpoints only
+│   └── dependencies.py  # app-state access, bearer-token auth
+├── schemas/traffic.py   # request/response models and validation rules
+├── services/prediction.py   # predict + record
+├── database/repository.py   # SQLite and PostgreSQL (pooled) repositories
+└── ml/
+    ├── features.py      # feature list and categorical vocabularies
+    ├── model.py         # model loading, threshold, predictions
+    ├── pipeline.py      # dataset loading, RF / XGBoost pipelines
+    └── evaluation.py    # metrics, threshold selection, leakage checks
+scripts/
+├── train_and_evaluate.py  # train, compare, tune, plot, deploy
+├── evaluate_model.py      # evaluate the served model -> reports/unsw_test_metrics.json
+├── inspect_dataset.py
+└── plots.py
+tests/                     # pytest suite
+models/random_forest_model.joblib   # served model
+models/random_forest_model.json     # its version and decision threshold
+reports/                   # metrics, comparison, leakage report, figures
+app.py                     # `uvicorn app:app` entry point
+dashboard.html
 ```
 
-## Getting Started
+The model and database are initialised in the FastAPI **lifespan** handler, not at import time. If the model file is missing or corrupt, or its features do not match the API schema, startup stops with a single clear error.
 
-### 1. Clone the repository
+## API
 
-```bash
-git clone https://github.com/ManosLyrantzakis/SentinelML.git
-cd SentinelML
-```
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/` | – | Service status |
+| GET | `/health` | – | Model name, version, threshold, and database status |
+| POST | `/predict` | – | Classify one flow and store the result |
+| GET | `/metrics` | – | Evaluation report shown on the dashboard |
+| GET | `/history?limit=20` | Bearer token | Recent predictions (1–100) |
+| DELETE | `/history` | Bearer token | Delete all prediction history |
+| GET | `/dashboard` | – | Web dashboard |
 
-### 2. Create a virtual environment
+### `POST /predict`
 
-**Windows:**
+The body is a flat JSON object with all 42 UNSW-NB15 features (see `/docs` for the schema). Validation rejects:
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-```
-
-### 3. Install dependencies
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-### 4. Run the API locally
-
-```bash
-python -m uvicorn app:app --reload
-```
-
-The application will be available at:
-
-- API: http://127.0.0.1:8000
-- API documentation: http://127.0.0.1:8000/docs
-- Dashboard: http://127.0.0.1:8000/dashboard
-
-The application uses SQLite when `DATABASE_URL` is not configured. To use PostgreSQL, configure the `DATABASE_URL` environment variable with a valid PostgreSQL connection string.
-
-**Never commit database credentials or other secrets to GitHub.**
-
-## API Usage
-
-### Make a prediction
-
-Send a `POST` request to `/predict` with all required network traffic features in the JSON request body.
-
-The endpoint expects the feature fields directly in the request body, not nested inside a `features` object.
-
-You can explore the required fields and submit test requests through the [interactive API documentation](https://sentinelml-49na.onrender.com/docs).
-
-### Example response
+- missing or unknown fields
+- `NaN` and `Infinity`
+- negative counts, bytes, rates, and times
+- values beyond protocol limits (TTL > 255, window or mean packet size > 65,535, TCP sequence numbers > 2³²−1, `ct_*` connection counts > 100)
+- `proto`, `service`, or `state` values that do not appear in UNSW-NB15
 
 ```json
 {
   "id": 1,
-  "timestamp": "2026-10-16T13:19:58.760860+00:00",
-  "prediction": 0,
-  "label": "Normal"
+  "timestamp": "2026-11-26T19:11:06.477507+00:00",
+  "prediction": 1,
+  "label": "Attack",
+  "attack_probability": 0.84,
+  "threshold": 0.31
 }
 ```
 
-The values above are an illustrative example.
+`prediction` is 1 when `attack_probability >= threshold`. A model prediction is not, by itself, confirmation of a real attack.
 
-- `0` represents a Normal classification.
-- `1` represents an Attack classification.
-- `id` identifies the stored prediction.
-- `timestamp` records when the prediction was created.
-- `label` provides a human-readable classification.
+### History endpoints
 
-A model prediction is not, by itself, confirmation that a real attack has occurred.
+Both history endpoints require `Authorization: Bearer <HISTORY_ADMIN_TOKEN>`. If `HISTORY_ADMIN_TOKEN` is not set, they return `503`. The token is compared in constant time. In the dashboard, the **Unlock History** button asks for the token and keeps it only for the current browser tab.
 
-## Database and Prediction History
+## Getting Started
 
-SentinelML stores prediction records in a database.
+```bash
+git clone https://github.com/ManosLyrantzakis/SentinelML.git
+cd SentinelML
+python -m venv .venv
+.venv\Scripts\activate            # Windows  (macOS/Linux: source .venv/bin/activate)
+python -m pip install -r requirements.txt
+python -m uvicorn app:app --reload
+```
 
-Each record contains:
+Open http://127.0.0.1:8000/dashboard or http://127.0.0.1:8000/docs.
 
-- Prediction ID
-- Timestamp
-- Numeric prediction
-- Classification label
+### Configuration
 
-The deployed application uses Neon PostgreSQL for persistent cloud storage. A SQLite fallback is available for local development when PostgreSQL is not configured.
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | – | PostgreSQL connection string. Without it, SQLite (`sentinelml_history.db`) is used. |
+| `HISTORY_ADMIN_TOKEN` | – | Token for `/history`. Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
+| `MODEL_PATH` | `models/random_forest_model.joblib` | Model to serve. Its threshold is read from the `.json` file with the same name. |
+| `SQLITE_PATH` | `sentinelml_history.db` | Local database file |
+| `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` | 1 / 5 | PostgreSQL connection pool size |
+
+See `.env.example`. **Never commit database credentials or tokens.**
+
+## Training and Evaluation
+
+Download UNSW-NB15 (CSV partitions) into `archive/`, then:
+
+```bash
+python -m pip install -r requirements-ml.txt
+python -m scripts.train_and_evaluate                         # compare models, write reports + figures
+python -m scripts.train_and_evaluate --deploy random_forest  # also replace the served model
+python -m scripts.evaluate_model                             # re-evaluate the served model
+```
 
 ## Testing
 
-Run the automated test suite with:
-
 ```bash
-python -m pytest -v -p no:cacheprovider
+python -m pytest -v
 ```
 
-GitHub Actions runs automated tests to help verify the application when code changes are pushed to the repository.
-
-## Dataset
-
-This project uses the UNSW-NB15 network intrusion detection dataset for model development and evaluation.
-
-The dataset files are not included in this repository.
+The PostgreSQL round-trip test runs only when `TEST_DATABASE_URL` points to a test database.
 
 ## Limitations
 
-- This is an educational and portfolio project, not a production-ready intrusion detection system.
-- Model performance depends on the dataset, feature distribution, and training process.
-- Real-world network traffic may differ significantly from the evaluation data.
-- False negatives and false positives remain possible.
-- Production deployment would require additional validation, monitoring, access controls, and security testing.
+- This is an educational portfolio project, not a production intrusion detection system.
+- UNSW-NB15 was captured in a lab testbed. TTL-based shortcuts and distribution shift between the files mean the scores are optimistic for real traffic.
+- About 1 in 10 attacks in the test set is still missed.
+- History records do not store input features or model version yet.
 
-## Future Improvements
+## Roadmap
 
-- Add Docker support and containerized deployment.
-- Add prediction confidence scores and probability-based analysis.
-- Expand evaluation with additional datasets.
-- Analyze false positives and false negatives in greater detail.
-- Improve monitoring, observability, and deployment reliability.
+- Docker image and container-based deployment
+- SHAP explanations per prediction
+- Store the model version and probability with each prediction; drift monitoring
+- Evaluation on a second dataset (e.g. CIC-IDS2017)
 
 ## Author
 
-**Manos Lyrantzakis**
-
-GitHub: https://github.com/ManosLyrantzakis
-
+**Manos Lyrantzakis** — https://github.com/ManosLyrantzakis

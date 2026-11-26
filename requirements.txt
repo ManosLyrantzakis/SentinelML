@@ -1,9 +1,12 @@
-
-fastapi
-uvicorn
-pandas
-scikit-learn
-joblib
-pytest
-httpx2
-psycopg[binary]
+# Runtime (API) and test dependencies. Installed by Render and CI.
+fastapi==0.143.2
+uvicorn==0.54.0
+pandas==3.0.6
+numpy==2.5.4
+scikit-learn==1.9.1
+joblib==1.6.0
+pydantic==2.14.1
+psycopg[binary,pool]==3.3.6
+psycopg-pool==3.3.3
+pytest==9.1.1
+httpx2==2.13.1
